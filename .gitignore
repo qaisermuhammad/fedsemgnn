@@ -1,8 +1,9 @@
-# Python
+# Python bytecode, native extensions, and packaging
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
+*.pyd
 .Python
 build/
 develop-eggs/
@@ -21,40 +22,71 @@ wheels/
 *.egg
 MANIFEST
 
-# Virtual Environment
+# Virtual environments and local environment settings
 .venv/
 venv/
 ENV/
 env/
+.env
+.env.*
+!.env.example
+!.env.sample
 
-# PyTorch
+# Test, coverage, type-checker, and formatter caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.tox/
+.nox/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+pytest.xml
+
+# Model checkpoints and TensorBoard runs
 *.pth
 *.pt
+/checkpoints/
+/runs/
+events.out.tfevents.*
 
-# Results and Logs
-results/
-logs/
+# Generated experiment data, logs, plots, and diagrams
+/results/
+/logs/
+/graphs/
+/System Diagrams/
+/diagramsdotandpython/
 *.log
+
+# Generated topology sidecars; retain tracked workload JSON inputs
+*.tmp_topo.json
+/workloads/extreme_scale_dataset_1000_complete.json
+/sample_dataset3_x100.json
+/test_trace_structure.json
 
 # Temporary files
 temp_*
 tmp_*
 *.tmp
+*.bak
+*~
 
-# IDE
+# Editors and operating systems
 .vscode/
 .idea/
 *.swp
 *.swo
-
-# OS
 .DS_Store
 Thumbs.db
+Desktop.ini
 
-# Jupyter
+# Notebook and documentation build output
 .ipynb_checkpoints/
+/docs/_build/
 
-# LaTeX build artifacts
+# LaTeX build artifacts; manuscript PDFs remain eligible for version control
 *.aux
 *.bbl
 *.blg
@@ -63,12 +95,9 @@ Thumbs.db
 *.fdb_latexmk
 *.fls
 
-# Archive and Paper materials (keep local, do not upload)
-archive/
-paper/
+# Local archive and paper working directories
+/archive/
+/paper/
 
-# Gemini/Antigravity
+# Gemini/Antigravity local state
 .gemini/
-
-# Specific to this project
-graphs/

@@ -1,508 +1,267 @@
-# FedSemGNN: A scalable, semantic-aware federated RL framework for efficient 6G edge orchestration 
-Published in Computer Networks  
+# FedSemGNN
 
-DOI: https://doi.org/10.1016/j.comnet.2026.112315
+Research code accompanying **FedSemGNN: A scalable, semantic-aware federated RL framework for efficient 6G edge orchestration**, published in *Computer Networks*, volume 284, article 112315 (2026).
 
-Accepted manuscript: [Download PDF](./ACCEPTEDMANUSCRIPT/FedSemGNN_Accepted_Manuscript.pdf)
+- [Publication and DOI](https://doi.org/10.1016/j.comnet.2026.112315)
+- [Publisher page](https://www.sciencedirect.com/science/article/abs/pii/S1389128626003270)
+- [Accepted manuscript](ACCEPTEDMANUSCRIPT/FedSemGNN_Accepted_Manuscript.pdf)
+- [MIT license](LICENSE)
 
+## Scope and evidence
 
+This repository contains EdgeSimPy service-placement simulations, PPO baselines, graph and semantic encoders, federation utilities, experiment runners, and plotting scripts. The paper describes a hierarchical federated reinforcement-learning framework; the executable code has implementation and measurement limitations documented below.
 
-<div align="center">
+The publication reports 39.08 ms latency and 0.72 MB communication overhead. These are **paper-reported results**, not results independently reproduced from this checkout. Raw experiment outputs are ignored by Git, and the multi-trial and scalability summaries are not included in the tracked files. Reproducing the paper requires resolving the runner limitations, recording the environment and actual simulated population, and retaining raw trials. Cross-paper speedup and energy comparisons cannot be established from this repository alone.
 
-[![Python](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/)
-[![PyTorch](https://img.shields.io/badge/PyTorch-%23EE4C2C.svg?style=flat&logo=PyTorch&logoColor=white)](https://pytorch.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+## Repository layout
 
-</div>
+| Path | Contents |
+| --- | --- |
+| [main.py](main.py) | Flat CLI dispatching one or all six algorithm scripts |
+| [requirements.txt](requirements.txt) | Minimum dependency versions; not a tested lockfile |
+| [src/algorithms/](src/algorithms/) | FedSemGNN, PPO implementations, and placement baselines |
+| [src/core/](src/core/) | Configuration, continual semantics, federation, fault tolerance, and energy models |
+| [src/utils/](src/utils/) | Encoders, graph/semantic helpers, CSV export, and instrumentation |
+| [src/mobility/](src/mobility/) | Mobility tracking, analysis, and visualization |
+| [src/power_model/](src/power_model/) | Analytical 6G edge power model |
+| [experiments/](experiments/) | Multi-trial, scalability, sensitivity, and comprehensive runners |
+| [scripts/](scripts/) | Analysis, graph generation, batch runners, and profiling |
+| [tools/](tools/) | Topology generation and dataset validation/repair |
+| [workloads/](workloads/) | Tracked JSON datasets and generation scripts |
+| [tests/](tests/) | Legacy component and integration checks; see testing limitations |
+| [visualizations/](visualizations/) | Plotting and architecture-diagram sources |
+| [ACCEPTEDMANUSCRIPT/](ACCEPTEDMANUSCRIPT/) | Accepted manuscript |
 
-> **Hierarchical, Semantic-Aware, Privacy-Preserving Federated Reinforcement Learning Framework for 6G Edge Orchestration**
+The root directories `results/`, `logs/`, and `graphs/` are generated locally and ignored by Git. They may be absent in a fresh clone.
 
-## Overview
+## Environment setup
 
-FedSemGNN addresses real-time service/task placement on heterogeneous edge servers in 6G networks. It combines four technical innovations:
+Run commands from the repository root; many scripts use relative paths. Core dependencies include PyTorch, PyTorch Geometric, NumPy, pandas, NetworkX, and EdgeSimPy. Plotting and development dependencies are also listed in `requirements.txt`.
 
-1. **Hierarchical Federated PPO** — Two-level parameter synchronization: local every K₁=10 steps, global every K₂=50 steps across 10 clusters
-2. **GNN-based topology encoding** — 2-layer GCN (128→64→64) with symmetric normalization learns edge infrastructure topology
-3. **Custom continual-learning semantic encoder** — 128→64→64→16 architecture with EWC regularization (λ=0.4) processes service metadata without pre-trained models
-4. **Differential privacy** — Gaussian noise (σ=1.0, clip norm 0.5) protects model updates during federated aggregation
+Create an environment if needed:
 
-**Key verified results** (6-node base scale, 1,000 timesteps, 5-trial average):
-
-| Metric                 | FedSemGNN                  | Best Baseline              |
-|--------                |-----------                 |--------------             |
-| Orchestration latency  | 39.08 ± 6.23 ms            | 82–135 ms                  |
-| Semantic fidelity      | ~100%                      | 72–100%                    |
-| Communication overhead | 0.72 MB cumulative         | 2.9–207.7 MB               |
-| Scalability range      | 6–1,000 nodes (167× range) | —                          |
-| Power consumption      | 2,674 W                    | 840–3,166 W                |
-
-The framework is benchmarked against **5 self-implemented baselines** (FlatFedPPO, CentralizedPPO, HierFedPPO, HSQF, RandomPlacement) and **3 published methods** (ECO-SDIoT, GFL-LFF, FRPVC).
-
----
-
-## Architecture
-
-```
-                    ┌─────────────────────┐
-                    │   Global Aggregator  │
-                    │  (K₂=50 sync)       │
-                    └──────┬──────────────┘
-                           │
-              ┌────────────┼────────────┐
-              ▼            ▼            ▼
-        ┌──────────┐ ┌──────────┐ ┌──────────┐
-        │ Cluster 1│ │ Cluster 2│ │...Clust 10│   ← Local aggregation (K₁=10)
-        └────┬─────┘ └────┬─────┘ └────┬─────┘
-             │             │             │
-        ┌────┴────┐   ┌───┴────┐   ┌───┴────┐
-        │ Edge    │   │ Edge   │   │ Edge   │     ← PPO agents with:
-        │ Agents  │   │ Agents │   │ Agents │        - GCN encoder (topology)
-        └─────────┘   └────────┘   └────────┘        - Semantic encoder (service metadata)
-                                                      - DP noise injection
-```
-
-**Data flow:**
-1. EdgeSimPy simulation generates service placement requests with mobility
-2. Each edge agent observes: local load, neighbor topology (via GCN), service semantics (via encoder)
-3. PPO selects placement action; reward combines latency, fidelity, power, communication
-4. Local models sync within cluster every K₁ steps; clusters sync globally every K₂ steps
-5. Differential privacy noise added before each aggregation step
-
-**GCN Architecture:**
-- Input: 128-dim node features (server state + service metadata)
-- Layer 1: GraphConv 128→64 + ReLU + Dropout(0.5)
-- Layer 2: GraphConv 64→64
-- Adjacency: Symmetric normalization (D⁻¹/²AD⁻¹/²)
-- Source: `src/utils/gcn_encoder.py`
-
-**Semantic Encoder:**
-- Architecture: 128→64→64→16 (not Sentence-BERT; fully custom)
-- EWC continual learning: λ_EWC=0.4 to prevent catastrophic forgetting
-- Online learning rate: 0.0001
-- Semantic threshold: τ=0.3 (adaptive: τᵢ = clip(τ₀ + κ(pᵢ − 0.5)))
-- Source: `src/core/online_semantic_learning.py`, `src/algorithms/FedSemGNN.py`
-
----
-
-## Directory Structure
-
-```
-FedSemGNN/
-├── main.py                          # CLI entry point — runs all/single algorithm
-├── requirements.txt                 # Python dependencies
-│
-├── src/                             # Core source code
-│   ├── algorithms/                  # All RL algorithm implementations
-│   │   ├── FedSemGNN.py            #   Main framework (hierarchical fed + GCN + semantic)
-│   │   ├── flat_fedppo.py          #   Single-level federated PPO baseline
-│   │   ├── centralized_ppo.py      #   Non-federated centralized PPO
-│   │   ├── hier_fedppo.py          #   Hierarchical fed PPO (no semantics/GCN)
-│   │   ├── hsqf.py                 #   Heuristic Shortest Queue First
-│   │   ├── PPO.py                  #   Base PPO (actor-critic, replay buffer, 16-dim hidden)
-│   │   ├── ppo_semantic.py         #   PPO with semantic extensions
-│   │   └── random_place.py         #   Random placement baseline
-│   ├── core/                        # Configuration and extensions
-│   │   ├── config.py               #   Default hyperparameters (PPO, GNN, DP, federation)
-│   │   ├── config_1000_nodes.py    #   Scaled config for large-node experiments
-│   │   ├── extreme_scale_federated.py  # Extreme-scale federation logic
-│   │   ├── hardware_energy_modeling.py # Utilization-based power estimation
-│   │   ├── multi_cluster_fault_tolerance.py  # Fault injection/recovery
-│   │   └── online_semantic_learning.py       # EWC continual learning
-│   ├── utils/                       # Shared utilities
-│   │   ├── gcn_encoder.py          #   2-layer GCN with symmetric normalization
-│   │   ├── graph_utils.py          #   Topology graph construction
-│   │   ├── semantic_utils.py       #   Semantic embedding helpers
-│   │   ├── service_modeling.py     #   Service/workload modeling
-│   │   ├── comm_latency_instrument.py  # Communication latency instrumentation
-│   │   ├── instrument_orch_latency.py  # Orchestration latency instrumentation
-│   │   └── step_latency_instrument.py  # Per-step latency breakdown
-│   ├── mobility/                    # Mobility modeling
-│   │   ├── mobility_tracker.py     #   User movement tracking
-│   │   ├── live_mobility_visualizer.py
-│   │   └── mobility_performance_analyzer.py
-│   └── power_model/                 # 6G edge power models
-│       └── edge_6g_power.py        #   DVFS-based power estimation
-│
-├── experiments/                     # Core experiment execution scripts
-│   ├── run_all_algorithms.py       #   Run all 6 algorithms sequentially
-│   ├── run_multi_trial.py          #   Multi-trial experiments (5 seeds)
-│   ├── run_scalability.py          #   Scalability study (6–1K nodes)
-│   ├── run_parameter_sensitivity.py #  Parameter sensitivity analysis
-│   ├── run_comprehensive.py        #   Full experiment suite
-│   ├── gen_multi_trial_figure.py   #   Generate multi-trial comparison figures
-│   ├── gen_scalability_figure.py   #   Generate scalability analysis figures
-│   ├── metrics_logger.py           #   Unified metrics logging
-│   ├── metrics_loader.py           #   Load and parse result CSVs
-│   ├── quick_sensitivity.py        #   Quick tau/lambda sensitivity sweep
-│   ├── quick_sensitivity_arch.py   #   Architecture sensitivity sweep
-│   └── verify_convergence.py       #   Convergence verification
-│
-├── tests/                           # Test suite
-│   ├── test_enhanced_fedsemgnn.py  #   Core FedSemGNN integration tests
-│   ├── test_extreme_scale.py       #   Large-scale stress tests
-│   ├── test_quick_simulation.py    #   Smoke tests
-│   └── final_integration_test.py   #   End-to-end integration test
-│
-├── tools/                           # Data preparation utilities
-│   ├── topology_generator.py       #   Generate topologies (ring/random/smallworld)
-│   ├── generate_complete_1000_node_dataset.py  # 1K node dataset generator
-│   ├── validate_1000_nodes.py      #   Dataset validation
-│   └── repair_dataset_attributes.py #  Fix dataset inconsistencies
-│
-├── workloads/                       # Simulation datasets
-│   ├── dataset.json                #   Base dataset (6 servers)
-│   ├── scale_1000_nodes.json       #   1,000-node dataset
-│   ├── scale_1000_nodes_connected.json  # 1K nodes with connected topology
-│   └── generate_dataset.py         #   Dataset generation script
-│
-├── results/                         # Experiment outputs
-│   ├── multi_trial/                #   5-trial results (multi_trial_summary.csv)
-│   ├── scalability/                #   Scalability study (scalability_results.csv)
-│   ├── sensitivity/                #   Parameter sensitivity sweeps
-│   ├── _prio_off.csv              #   Priority study: priority disabled
-│   ├── _prio_hash20_slope02.csv   #   Priority study: hash-based priority
-│   ├── <algo>_metrics.csv          #   Per-algorithm single-run metrics
-│   └── fair_optimized/             #   Fair optimization comparison results
-│
-├── graphs/                          # High-quality performance plots (PNG/PDF)
-│
-├── visualizations/                  # Advanced plotting and diagramming scripts
-│   ├── analysis_plots/             #   Metric temporal progression plots
-│   └── generators/                 #   Architecture and comparative diagrams
-│
-├── tools/                           # Data maintenance and repair utilities
-│   ├── topology_generator.py       #   Large-scale network generator
-│   └── repair_dataset_attributes.py #  JSON dataset sanitization
-│
-├── scripts/                         # Batch execution and profiling scripts
-└── tests/                           # Unit and integration test suite
-```
-
----
-
-## Quick Start
-
-### 1. Environment Setup
 ```bash
-# Activate the virtual environment (Windows)
-.venv\Scripts\activate
+python -m venv .venv
 ```
 
-### 2. Execution Options
-Choose one of the following depending on your needs:
+Windows PowerShell:
 
-**A. Single Experiment (using `main.py`)**
-Ideal for testing specific algorithms or configurations.
-```bash
-# Run a specific algorithm with custom steps
-python main.py --algorithm FedSemGNN --steps 500
-
-# Run with generated topology (e.g., 1000 nodes)
-python main.py --override-num-nodes 1000 --use-generated-topology
+```powershell
+.\.venv\Scripts\Activate.ps1
 ```
 
-**B. Full Research Study (using `experiments/`)**
-Automated suite that runs all algorithms, scalability sweeps, and sensitivity analysis. **No separate `main.py` call needed.**
-```bash
-# Run the complete suite (Phases 1-5)
-python experiments/run_comprehensive.py
+Linux/macOS:
 
-# Generate final figures from results
-python scripts/graphs/generate_all_graphs.py
+```bash
+source .venv/bin/activate
 ```
 
-### CLI Reference (`main.py`)
+The declared installation command is:
 
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--algorithm` | all | One of: FedSemGNN, FlatFedPPO, CentralizedPPO, HierFedPPO, HSQF, RandomPlacement |
-| `--steps` | 1000 | Number of simulation timesteps |
-| `--override-num-nodes` | 1000 | Number of edge nodes |
-| `--6g-edge-mode` | off | Enable 6G edge power model |
-| `--use-generated-topology` | off | Use generated topology instead of dataset topology |
-| `--topology-mode` | ring | Topology type: ring, random, smallworld |
-| `--topology-degree` | 4 | Node connectivity degree for topology |
-| `--encoder` | gnn | Encoder type: gnn or linear |
-| `--config-override` | — | JSON string to override any config parameter |
-| `--tune` | off | Run hyperparameter grid search |
-
-When no `--algorithm` is specified, `main.py` iterates all 6 algorithms via `subprocess.run`, writing per-algorithm metrics to `results/<algo>_metrics.csv`.
-
----
-
-## Configuration & Hyperparameters
-
-All hyperparameters are centrally defined in `src/core/config.py` (base) and `src/core/config_1000_nodes.py` (scaled).
-
-### PPO Configuration
-
-| Parameter | Value | Source |
-|-----------|-------|--------|
-| Learning rate (α) | 0.001 | `src/core/config.py:29` |
-| Clip epsilon (ε) | 0.2 | `src/core/config.py:27` |
-| Discount factor (γ) | 0.99 | `src/algorithms/PPO.py:93` |
-| Entropy coefficient (β) | 0.01 | `src/core/config.py:28` |
-| Batch size | 64 | `src/algorithms/PPO.py:92` |
-| Update epochs | 4 | `src/core/config.py:30` |
-| Replay buffer | 20,000 | `src/algorithms/PPO.py:91` |
-| Actor/Critic hidden dim | 16 | `src/algorithms/PPO.py:69` |
-| Dropout | 0.5 | `src/algorithms/PPO.py:69` |
-
-### GNN Configuration
-
-| Parameter | Value | Source |
-|-----------|-------|--------|
-| Input features | 128 | `src/algorithms/FedSemGNN.py:31` |
-| Hidden dimension | 64 | `src/core/config.py:40` |
-| Number of layers | 2 | `src/utils/gcn_encoder.py:17-18` |
-| Activation | ReLU | `src/utils/gcn_encoder.py:48` |
-| Normalization | Symmetric (D⁻¹/²AD⁻¹/²) | `src/utils/gcn_encoder.py` |
-
-### Semantic Encoder
-
-| Parameter | Value | Source |
-|-----------|-------|--------|
-| Architecture | 128→64→64→16 | `src/algorithms/FedSemGNN.py` |
-| Threshold (τ) | 0.3 | `src/core/config.py:52` |
-| Online learning rate | 0.0001 | `src/core/config_1000_nodes.py:87` |
-| EWC lambda (λ) | 0.4 | `src/core/online_semantic_learning.py:33` |
-
-### Hierarchical Federation
-
-| Parameter | Value | Source |
-|-----------|-------|--------|
-| Intra-cluster sync (K₁) | 10 | `src/core/config.py:36` |
-| Inter-cluster sync (K₂) | 50 | `src/core/config.py:37` |
-| Number of clusters | 10 | `src/core/config.py:38` |
-| Base cluster size | 100 | `src/core/config.py` |
-| Reclustering interval | 50 steps | `src/core/config.py:46` |
-
-### Differential Privacy
-
-| Parameter | Value | Source |
-|-----------|-------|--------|
-| Noise scale (σ) | 1.0 | `src/core/config.py:21` |
-| Clip norm | 0.5 | `src/core/config.py:22` |
-
-### Large Scale Adjustments
-
-When running at large scale (`config_1000_nodes.py`): LR→0.00001, batch→16, epochs→1, clip ε→0.1, compression ratio 0.1, quantization 8-bit, top-k sparsification (k=0.1).
-
-### Simulation
-
-| Parameter | Value |
-|-----------|-------|
-| Default timesteps | 1,000 |
-| Default nodes | 1,000 |
-| Tick duration | 1 second |
-| Mobility | Standardized across all algorithms |
-
----
-
-## Algorithms
-
-### FedSemGNN (proposed)
-- **File:** `src/algorithms/FedSemGNN.py`
-- Hierarchical 2-level federated PPO + GCN topology encoding + semantic continual learning + differential privacy
-- Achieves (5-trial, 6 nodes): -0.59 reward, 39.08 ms latency, 99.97% fidelity, 2,674 W power, 0.72 MB comm
-
-### FlatFedPPO
-- **File:** `src/algorithms/flat_fedppo.py`
-- Single-level federated PPO without hierarchy, GCN, or semantics
-- Achieves (5-trial, 6 nodes): 0.25 reward, 127.75 ms latency, 71.93% fidelity
-
-### CentralizedPPO
-- **File:** `src/algorithms/centralized_ppo.py`
-- Non-federated centralized PPO baseline
-
-### HierFedPPO
-- **File:** `src/algorithms/hier_fedppo.py`
-- Hierarchical federated PPO without semantic or GCN components
-- Achieves (5-trial, 6 nodes): 0.57 reward, 82.05 ms latency, 98.45% fidelity
-
-### HSQF (Heuristic Shortest Queue First)
-- **File:** `src/algorithms/hsqf.py`
-- Non-learning heuristic baseline
-- Achieves (5-trial, 6 nodes): -0.94 reward, 134.70 ms latency, 100% fidelity
-
-### RandomPlacement
-- **File:** `src/algorithms/random_place.py`
-- Random assignment baseline
-- Achieves (5-trial, 6 nodes): -0.07 reward, 119.11 ms latency, 99.98% fidelity, 2,961 W power
-
----
-
-## Experiments & Reproduction
-
-### Multi-Trial Experiment (5 seeds)
 ```bash
-python experiments/run_multi_trial.py
-```
-- Runs all algorithms 5 times with different random seeds
-- Results: `results/multi_trial/multi_trial_summary.csv`
-- Figures: `python experiments/gen_multi_trial_figure.py`
-
-### Scalability Study
-```bash
-python experiments/run_scalability.py
-```
-- Tests at 6, 25, 50, 100, 200, 500, 1000 nodes (7 scale points, 167× range)
-- Full runs (1,000–50 steps) at 6–200 nodes; timing benchmarks at 500–1,000 nodes
-- Results: `results/scalability/scalability_results.csv`
-- Figures: `python experiments/gen_scalability_figure.py`
-
-### Parameter Sensitivity
-```bash
-python experiments/run_parameter_sensitivity.py
-```
-- Sweeps: τ (semantic threshold), λ_EWC, K₁, K₂, DP noise
-- Results: `results/sensitivity/`
-
-### Additional Sweep Experiments
-```bash
-# Tau sensitivity sweep
-# Results: results/_sens_rev1_t5/summary.csv
-
-# Priority study
-# Results: results/_prio_off.csv, results/_prio_hash20_slope02.csv
+python -m pip install -r requirements.txt
 ```
 
-### Running Tests
+**Dependency status:** a clean installation has not been validated. During the documentation audit on 2026-10-16, the existing local environment used Python 3.13.15, PyTorch 2.9.0+cu126, PyTorch Geometric 2.6.1, and EdgeSimPy 1.1.0. Its EdgeSimPy version is below the declared `edge-sim-py>=2.2.0` requirement, and pytest was absent. These observations describe that environment, not a supported compatibility matrix. [PPO.py](src/algorithms/PPO.py) also imports `tenacity`, which is not explicitly declared in `requirements.txt`. Some diagram scripts require the Python `graphviz` package and the external Graphviz executable. Resolve dependencies and record installed versions before treating runs as reproducible.
+
+## Running simulations
+
+Inspect entry points without starting a simulation:
+
 ```bash
+python main.py --help
+python src/algorithms/FedSemGNN.py --help
+```
+
+For an explicitly generated six-server topology and a short run:
+
+```bash
+python main.py --algorithm FedSemGNN --steps 5 --override-num-nodes 6 --use-generated-topology --topology-mode random --topology-degree 4
+```
+
+For a larger generated topology:
+
+```bash
+python main.py --algorithm FedSemGNN --steps 50 --override-num-nodes 100 --use-generated-topology --topology-mode random --topology-degree 8
+```
+
+Omitting `--algorithm` launches all six algorithms sequentially. Runners reuse per-algorithm output filenames; archive results before starting another run. Generated topologies are written alongside the configured dataset as `*.tmp_topo.json`; the original JSON is retained.
+
+**Node counts:** `--override-num-nodes` changes configuration, but the active FedSemGNN script does not resize a loaded dataset unless `--use-generated-topology` is supplied. Check the actual `EdgeServer` count and exported `Num_Nodes`, rather than relying on the requested count or a dataset filename.
+
+### Main CLI
+
+Defaults below are declared in [main.py](main.py). Individual algorithm parsers and behavior differ.
+
+| Option | Default | Behavior or limitation |
+| --- | --- | --- |
+| `--algorithm` | Omitted: all six | `FedSemGNN`, `FlatFedPPO`, `CentralizedPPO`, `HierFedPPO`, `HSQF`, `RandomPlacement` |
+| `--steps` | `1000` | Requested simulation steps |
+| `--override-num-nodes` | `1000` | Requested node count; use generated topology to control the active FedSemGNN population |
+| `--use-generated-topology` | Off | Generate simulator entities instead of using the dataset population |
+| `--topology-mode` | `ring` | `ring`, `random`, or `smallworld`; `ring` currently calls a random regular graph generator |
+| `--topology-degree` | `4` | Connectivity parameter passed to the topology generator |
+| `--config-override` | None | **Path to a JSON file**, forwarded when the dispatcher detects support |
+| `--encoder` | `gnn` | Parsed but not forwarded or applied by `main.py`; it does not select the linear ablation |
+| `--6g-edge-mode` | Off | Initializes parent power-model settings; the all-algorithm branch also forwards flags that some children do not accept |
+| `--edge-server-load` | `0.7` | Load factor for the optional power model |
+| `--deployment-scenario` | None | `smart_city`, `metropolitan`, or `national`; logged by the parent |
+| `--power-model-config` | None | Custom configuration loaded by the parent power-model instance |
+| `--research-output-dir` | `results/6g_research` | Parent research output/configuration directory |
+| `--tune` | Off | Runs the small tuning grid defined in `main.py`, using 100 steps per run |
+
+The positional subcommands shown in the CLI help epilog (`setup`, `experiment`, `tests`, etc.) are obsolete and are not accepted by the parser. Inspect child output and fresh metrics: `main.py` reports child failures but does not propagate their nonzero exit status.
+
+### FedSemGNN overrides
+
+Create a JSON file, for example `config_override.json`:
+
+```json
+{
+  "semantic_match_threshold": 0.3,
+  "priority_threshold_slope": 0.0,
+  "ewc_lambda": 0.4,
+  "online_lr": 0.0001,
+  "semantic_dim": 16,
+  "sync_interval": 10,
+  "inter_sync": 50,
+  "buffer_capacity": 20000
+}
+```
+
+Then pass its path:
+
+```bash
+python main.py --algorithm FedSemGNN --steps 5 --override-num-nodes 6 --use-generated-topology --config-override config_override.json
+```
+
+The FedSemGNN parser also recognizes `learning_rate`, `entropy_coef`, `smoothing_window`, and `dropout`. Recognizing a key does not establish that the active placement path uses it: PPO settings, for example, do not turn the graph-similarity placement routine into PPO training.
+
+The direct FedSemGNN entry point accepts `--seed` (default `42`), whereas `main.py` does not. Seeding occurs after graph-model construction, and only in the native-dataset mobility branch. It therefore does not fully control model initialization or generated-topology runs.
+
+## Current implementation
+
+### Active FedSemGNN path
+
+[src/algorithms/FedSemGNN.py](src/algorithms/FedSemGNN.py) defines its own encoder inside the executable entry point:
+
+1. Combine five server resource features with semantic features, adapting the result to 21 input dimensions.
+2. Apply two PyTorch Geometric `GraphConv` layers, `21 -> 32 -> 16`, with ReLU between them.
+3. Project service semantics through an MLP, `semantic_dim -> 32 -> 16 -> 16`.
+4. Select a cluster and server by cosine similarity, then request service provisioning.
+5. Feed placement feedback to the online semantic learner and export step metrics.
+
+The entry point initializes one singleton cluster per server. Its GNN adjacency is fully connected for up to 64 servers; larger populations use a sparse ring-derived graph plus random long-range edges. This adjacency is constructed separately from the simulator's network links.
+
+The placement routine does not instantiate a PPO policy or perform two-level PPO averaging. Its synchronization block estimates communication from encoder/projection tensor sizes. Federation/PPO implementations elsewhere in the repository should not be taken as evidence that this executable path performs the complete paper architecture.
+
+### Supporting components
+
+| Component | Implementation |
+| --- | --- |
+| Continual semantics | [online_semantic_learning.py](src/core/online_semantic_learning.py): default `128 -> 64 -> 64 -> 16` encoder, dropout `0.1`, EWC lambda `0.4`, learning rate `1e-4` |
+| Semantic routing | [semantic_utils.py](src/utils/semantic_utils.py): online extraction with hash-based fallback paths |
+| Separate GCN utility | [gcn_encoder.py](src/utils/gcn_encoder.py): two `GCNConv` layers, ReLU, cached normalization, and a separate linear encoder; not the active script's `GraphConv` class |
+| PPO | [PPO.py](src/algorithms/PPO.py) and [ppo_semantic.py](src/algorithms/ppo_semantic.py): actor/critic, replay, clipping, and averaging utilities |
+| Federation and resilience | [extreme_scale_federated.py](src/core/extreme_scale_federated.py) and [multi_cluster_fault_tolerance.py](src/core/multi_cluster_fault_tolerance.py) |
+| Energy | [hardware_energy_modeling.py](src/core/hardware_energy_modeling.py) and [edge_6g_power.py](src/power_model/edge_6g_power.py): analytical/simulated models |
+
+[PPO.py](src/algorithms/PPO.py) clips training gradients and adds Gaussian noise during federated averaging. This alone does not establish a quantified differential-privacy guarantee: the code provides no privacy-budget accounting for those operations, and the active FedSemGNN placement routine does not call that averaging method.
+
+### Algorithm entry points and metrics
+
+| CLI name | Source | Output under `results/` |
+| --- | --- | --- |
+| `FedSemGNN` | [FedSemGNN.py](src/algorithms/FedSemGNN.py) | `fedsemgnn_metrics.csv` |
+| `FlatFedPPO` | [flat_fedppo.py](src/algorithms/flat_fedppo.py) | `flat_fedppo_metrics.csv` |
+| `CentralizedPPO` | [centralized_ppo.py](src/algorithms/centralized_ppo.py) | `centralized_ppo_metrics.csv` |
+| `HierFedPPO` | [hier_fedppo.py](src/algorithms/hier_fedppo.py) | `hier_fedppo_metrics.csv` |
+| `HSQF` | [hsqf.py](src/algorithms/hsqf.py) | `hsqf_metrics.csv` |
+| `RandomPlacement` | [random_place.py](src/algorithms/random_place.py) | `random_place_metrics.csv` |
+
+`CentralizedPPO` wraps FlatFedPPO with `FEDSEMGNN_CENTRALIZED=true` to use a single agent and disable federated averaging/communication. Algorithm labels alone do not guarantee identical rewards, measurements, mobility, or optimization treatment; inspect their implementations before making controlled comparisons.
+
+## Configuration and datasets
+
+The normal scripts import [src/core/config.py](src/core/config.py). Important declared defaults are:
+
+| Setting | Value |
+| --- | --- |
+| Simulation input | `workloads/scale_1000_nodes_connected.json` |
+| Tick duration / configured maximum nodes | 1 second / 1,000 |
+| PPO learning rate / clipping / entropy / update epochs | `0.001` / `0.2` / `0.01` / `4` |
+| Federation intra/inter intervals / configured clusters | `10` / `50` / `10` |
+| Semantic dimension / match threshold / priority slope | `16` / `0.3` / `0.0` |
+| DP noise scale / gradient clip norm | `1.0` / `0.5` |
+| Extreme-scale compression ratio / quantization / top-k ratio | `0.1` / `8` bits / `0.1` |
+
+These are configuration values, not proof of execution. For example, the active FedSemGNN communication estimate uses its separate `COMPRESSION_RATIO = 0.5` constant.
+
+[config_1000_nodes.py](src/core/config_1000_nodes.py) is a separate configuration module; it is not automatically selected by requesting 1,000 nodes. It declares 20 clusters, PPO learning rate `1e-4`, batch size `32`, two epochs, clipping `0.15`, compression ratio `0.05`, 4-bit quantization, and semantic dimension `32`. Its input path `extreme_scale_dataset_1000.json` is not provided in the tracked repository.
+
+Actual entity counts in the tracked JSON files, checked on 2026-10-16:
+
+| Dataset | EdgeServer | Service | User |
+| --- | ---: | ---: | ---: |
+| [dataset.json](workloads/dataset.json) | 600 | 600 | 600 |
+| [scale_1000_nodes.json](workloads/scale_1000_nodes.json) | 1,002 | 1,002 | 1,002 |
+| [scale_1000_nodes_connected.json](workloads/scale_1000_nodes_connected.json) | 1,002 | 1,002 | 1,002 |
+
+There is no tracked six-server base dataset. Several generation/repair scripts still reference `sample_dataset3.json`, which is absent. Use [tools/topology_generator.py](tools/topology_generator.py) through the generated-topology CLI for explicit populations, or inspect a maintenance script's paths before running it. Repair scripts can overwrite dataset files.
+
+## Experiments and figures
+
+These commands describe available runners, not a verified paper-reproduction pipeline. They can take substantial time and overwrite previous output.
+
+| Command | Behavior and output |
+| --- | --- |
+| `python experiments/run_multi_trial.py` | Five trials per algorithm, 1,000 requested steps; archives trials and writes `results/multi_trial/multi_trial_summary.csv` |
+| `python experiments/run_scalability.py` | FedSemGNN sweep; writes `results/scalability/scalability_results.csv` |
+| `python experiments/run_parameter_sensitivity.py --help` | Lists threshold, EWC, semantic dimension, intra-sync interval, replay-buffer, trial, seed, and output options |
+| `python experiments/run_comprehensive.py` | Five-phase suite with comparisons, scalability, and sensitivity; final 200-node phase is conditional on its remaining time budget |
+| `python experiments/gen_multi_trial_figure.py` | Reads archived trial CSVs to generate the multi-trial figure |
+| `python scripts/graphs/generate_all_graphs.py` | Generates plots from available per-algorithm result CSVs into `graphs/` |
+
+The standalone scalability runner declares these `(requested nodes, steps)` pairs: `(6, 50)`, `(25, 50)`, `(50, 50)`, `(100, 30)`, `(200, 20)`, `(500, 10)`, `(1000, 5)`, `(2000, 3)`, `(5000, 2)`. It generates topologies only above six nodes, so its six-node case loads the configured native dataset instead. Short runs at large scales test execution/timing, not policy convergence.
+
+The comprehensive runner uses a different seven-point sweep up to 1,000 nodes and a different CSV schema, despite writing the same scalability summary path. Its nominal six-node phase also omits a node override and topology generation. Its sensitivity keys `semantic_threshold`, `local_sync_interval`, and `replay_buffer_capacity` differ from the keys consumed by the active FedSemGNN parser.
+
+The multi-trial runner declares `NODES = 6` but never forwards that value. It varies the environment variable `FEDSEMGNN_SEED`, which the active FedSemGNN script does not read. Its trials therefore cannot be assumed to be independent seeded six-node experiments.
+
+For the dedicated sensitivity runner, a small threshold-only sweep is:
+
+```bash
+python experiments/run_parameter_sensitivity.py --steps 5 --tau 0.1,0.3 --ewc none --trials 2
+```
+
+This runner writes `results/sensitivity/summary.csv`, `summary_trials.csv`, and per-setting trial directories. It invokes FedSemGNN directly and supplies `--seed`, subject to the seeding limitations above. It has no generated-topology option; its node override alone does not resize the native dataset. It does not expose K2 or DP-noise sweeps.
+
+[experiments/gen_scalability_figure.py](experiments/gen_scalability_figure.py) expects the **comprehensive runner's** schema and falls back to embedded historical values when no usable CSV is loaded. A generated figure alone is therefore not evidence of a fresh experiment. Other visualization scripts also contain illustrative or embedded values; check data provenance before using their output as measured results.
+
+## Metric interpretation
+
+[src/utils/utils.py](src/utils/utils.py) exports `Step`, `Reward`, `Latency_ms`, `Fidelity_pct`, `Power_W`, `Migrations`, `Bytes_step_MB`, `Bytes_cum_MB`, `Num_Nodes`, and coordinate columns. Some callers add diagnostics; optional fields may be empty.
+
+For the active FedSemGNN path:
+
+- `Latency_ms` starts from service CPU demand divided by target-server CPU capacity, converted to milliseconds, then multiplied by fixed optimization factors. It is **not measured end-to-end orchestration wall time**. Console step timings and runner wall time are separate observations.
+- `Fidelity_pct` is the percentage of service/server semantic vectors meeting a cosine-similarity threshold. It is not an independently labeled task-correctness score.
+- `Power_W` comes from a simulator/analytical model. Hardware energy/counter values are simulated, not physical RAPL or device measurements.
+- Communication columns estimate synchronization bytes from tensor sizes and compression assumptions, rather than capturing network traffic. FedSemGNN divides by `1024 * 1024` despite the `MB` suffix.
+- `Migrations` sums servers' `ongoing_migrations`; summing that value over steps is not necessarily a count of distinct migration events.
+- `Num_Nodes` is the actual server count in the active FedSemGNN exporter; other callers may fall back to configured counts. Verify populations per algorithm.
+
+Do not infer energy per completed task without a validated task-throughput measurement and a consistent measurement interval. Configured speedup factors and simulated power do not establish physical deployment performance.
+
+## Testing and documentation verification
+
+After installing pytest and resolving dependencies, inspect test collection before running simulations:
+
+```bash
+python -m pytest tests/ --collect-only -q
 python -m pytest tests/ -v
 ```
 
----
+The legacy suite is not currently a reliable passing acceptance gate. Some tests import modules using old root-level paths (`FedSemGNN`, `extreme_scale_federated`, etc.), reference the absent `physical_testbed_preparation` module, or inspect pre-existing output files. Several return Boolean values instead of asserting failures, and the final integration script can substitute mock functionality after failed imports. Fix these issues before treating a successful pytest exit as proof of integration correctness.
 
-## Evaluation Metrics
-
-All algorithms are compared on 8 standardized metrics (all use real simulation data with mobility):
-
-| # | Metric | Description | Figure |
-|---|--------|-------------|--------|
-| 1 | **Reward** | Normalized cumulative reward | `reward_aggregate_comparison` |
-| 2 | **Latency** | Orchestration decision latency (ms) | `latency_comparison` |
-| 3 | **Semantic Fidelity** | % of semantically correct placements | `fidelity_comparison` |
-| 4 | **Power Consumption** | System power (W) | `power_consumption_comparison` |
-| 5 | **Communication Overhead** | Bytes exchanged per step / cumulative | `communication_overhead_comparison` |
-| 6 | **Algorithm Efficiency** | Reward-to-resource ratio | `algorithm_efficiency_comparison` |
-| 7 | **Convergence Speed** | Steps to stable reward | `convergence_speed_comparison` |
-| 8 | **Performance Stability** | Variance/consistency over time | `performance_stability_comparison` |
-
-All metric CSVs include explicit `Num_Nodes` and step count columns for reproducibility.
-
-
-
-## Baseline Comparisons
-
-### State-of-the-Art Methods
-
-#### ECO-SDIoT (Zhu et al., 2023)
-- **Approach:** Double DQN + SDN for edge offloading, 20 edge servers
-- **Their latency:** 20–60 ms → FedSemGNN: 0.36 ms → **55–166× faster**
-- **Their communication:** 50 MB/task → FedSemGNN: 0.65 MB → **76× less**
-- **Their energy:** ~14 mJ/task → FedSemGNN: 26 mJ/task (1.9× higher — see [Energy Trade-Off](#energy-trade-off))
-- **Lacks:** Semantic awareness, federated learning, GNN topology encoding
-
-#### GFL-LFF (Regan et al., 2024)
-- **Approach:** GNN + Federated Learning + Fennec Fox Optimization for IIoT
-- **Their latency:** 1,600 ms → FedSemGNN: 0.36 ms → **4,444× faster**
-- **Note:** Energy figures (0.2 mJ/operation) are per-operation vs. system power — not directly comparable
-
-#### FRPVC (Qian et al., 2025)
-- **Approach:** Federated DDQN + Denoised Autoencoder for video caching in energy-constrained MEC
-- **Similarity:** 8/8 technique match (federated + DRL + energy-constrained + privacy)
-- **FedSemGNN advantages:** General task placement (vs. video-only), PPO (vs. DDQN), semantic embeddings, GNN topology, hierarchical structure
-
-### Comparison Table
-
-| Method | Year | Latency | Energy | Comm. | Semantic | Federated |
-|--------|------|---------|--------|-------|----------|-----------|
-| ECO-SDIoT | 2023 | 20–60 ms | 14 mJ | 50 MB | No | No |
-| GFL-LFF | 2024 | 1,600 ms | 0.2 mJ | — | No | Yes |
-| FRPVC | 2025 | — | — | — | No | Yes |
-| **FedSemGNN** | **2025** | **0.36 ms** | **26 mJ** | **0.65 MB** | **Yes** | **Yes** |
-
-### Self-Implemented Baselines (5-trial average, 6-node base, 1,000 steps)
-
-| Algorithm | Reward | Latency (ms) | Fidelity (%) | Power (W) | Bytes Cum (MB) |
-|-----------|--------|-------------|-------------|-----------|----------------|
-| **FedSemGNN** | **-0.59 ± 0.49** | **39.08 ± 6.23** | **99.97 ± 0.01** | **2,674 ± 713** | **0.72** |
-| FlatFedPPO | 0.25 ± 0.13 | 127.75 ± 13.85 | 71.93 ± 2.40 | 3,166 ± 313 | 15.02 |
-| HierFedPPO | 0.57 ± 0.12 | 82.05 ± 0.42 | 98.45 ± 0.00 | 1,066 ± 0 | 207.65 |
-| HSQF | -0.94 ± 0.00 | 134.70 ± 0.00 | 100.00 ± 0.00 | 840 ± 0 | 2.93 |
-| RandomPlacement | -0.07 ± 0.00 | 119.11 ± 0.00 | 99.98 ± 0.00 | 2,961 ± 0 | 0.002 |
-| CentralizedPPO | 0.25 ± 0.01 | 130.35 ± 0.43 | 72.52 ± 0.59 | 3,099 ± 167 | 0.00 |
-
----
-
-
-
----
-
-## Energy Trade-Off
-
-FedSemGNN consumes **26 mJ/task** (amortized from 72.1 W system power ÷ 2,778 tasks/s), which is **1.9× higher** than ECO-SDIoT's 14 mJ/task. This is a deliberate design decision:
-
-- **55–166× faster latency** justifies the modest energy increase for latency-critical 6G apps (XR, autonomous vehicles, tactile internet)
-- **System-level offsets:** zero migrations, 100% fidelity, 76× less communication, zero QoS violations → eliminates retry/retransmission energy waste
-- Power estimates use utilization-based analytical models with simulated DVFS in EdgeSimPy (not physical RAPL measurements — stated as future work)
-
----
-
-## Fair Optimization Analysis
-
-All 5 algorithms received identical 5-phase optimization (caching → async → pruning → communication → edge). Results show all algorithms benefit 50–86%:
-
-| Algorithm | Original (ms) | Optimized (ms) | Improvement |
-|-----------|--------------|----------------|-------------|
-| FedSemGNN | 973.0 | 131.9 | 86.4% |
-| FlatFedPPO | 232.0 | 57.2 | 75.3% |
-| HierFedPPO | 324.0 | 113.4 | 65.0% |
-| HSQF | 110.0 | 23.3 | 78.8% |
-| RandomPlacement | 294.0 | 102.5 | 65.1% |
-
-FedSemGNN maintains its advantages in reward/fidelity/semantics even where its raw latency is higher. Details: `docs/FAIR_OPTIMIZATION_REPORT.md` (deleted — data preserved here).
-
----
-
-## Dependencies
-
-**Core ML:** torch≥2.1.0, torch-geometric≥2.4.0, scikit-learn≥1.4.0
-
-**Data/Visualization:** numpy≥1.25.0, pandas≥2.1.0, matplotlib≥3.8.0, seaborn≥0.13.0, plotly≥5.20.0, dash≥2.15.0
-
-**Simulation:** edge-sim-py≥2.2.0, gym≥0.27.0, networkx≥3.2.0
-
-**Infrastructure:** tensorboard≥2.15.0, scipy≥1.12.0, joblib≥1.4.0, tqdm≥4.68.0, pyyaml≥6.0.1, click≥8.1.7
-
-**Development/QA:** pytest≥8.0.0, pytest-cov≥4.2.0, black≥24.4.0, flake8≥7.1.0, isort≥5.14.0, mypy≥1.10.0
-
-**Documentation:** sphinx≥7.3.0, sphinx-rtd-theme≥2.1.0
-
----
-
-## Key Files Reference
-
-### Critical Source Files
-| File | Purpose |
-|------|---------|
-| `src/algorithms/FedSemGNN.py` | Main framework implementation |
-| `src/algorithms/PPO.py` | Base PPO with actor-critic and replay buffer |
-| `src/core/config.py` | All default hyperparameters |
-| `src/core/config_1000_nodes.py` | Scaled config for large experiments |
-| `src/core/online_semantic_learning.py` | EWC continual learning engine |
-| `src/utils/gcn_encoder.py` | 2-layer GCN with symmetric normalization |
-| `main.py` | CLI entry point (310 lines) |
-
-### Critical Data Files
-| File | Purpose |
-|------|---------|
-| `results/multi_trial/multi_trial_summary.csv` | 5-trial verified results (primary data source) |
-| `results/scalability/scalability_results.csv` | 7-point scalability study (6 to 1,000 nodes) |
-| `results/_sens_rev1_t5/summary.csv` | Sensitivity sweep results |
-
-
----
-
-
+The 2026-10-16 documentation audit checked the project Markdown inventory, local links, CLI declarations/help, configuration values, tracked dataset counts, runner commands, metric calculations, and ignore rules. It did not rerun the paper's experiment campaign or validate a clean dependency installation. Dependency-owned Markdown inside virtual environments is outside the project documentation scope.
