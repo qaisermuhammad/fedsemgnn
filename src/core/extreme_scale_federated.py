@@ -514,7 +514,8 @@ class ExtremeScaleFederatedLearning:
             timestamp = update_data.get('timestamp', current_time)
             
             # Calculate staleness
-            staleness = self.global_model_version - update_version
+            # An update can be ahead of the global version; treat it as fresh
+            staleness = max(0, self.global_model_version - update_version)
             age_staleness = current_time - timestamp
             
             # Apply staleness mitigation
@@ -715,7 +716,15 @@ def handle_extreme_scale_updates(cluster_updates: Dict[int, Any]) -> Dict[int, t
     # Apply selective parameter exchange
     filtered_updates = extreme_scale_manager.selective_parameter_exchange(cluster_updates)
     
+    # Selective exchange returns bare tensors, so restore each update's metadata
+    # (version, timestamp) before staleness mitigation
+    async_updates = {}
+    for cluster_id, gradients in filtered_updates.items():
+        original = cluster_updates[cluster_id]
+        metadata = original if isinstance(original, dict) else {}
+        async_updates[cluster_id] = {**metadata, 'gradients': gradients}
+    
     # Handle asynchronous updates with staleness mitigation
-    processed_updates = extreme_scale_manager.handle_asynchronous_updates(filtered_updates)
+    processed_updates = extreme_scale_manager.handle_asynchronous_updates(async_updates)
     
     return processed_updates

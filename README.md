@@ -48,36 +48,12 @@ Activate it with `.\.venv\Scripts\Activate.ps1` on Windows PowerShell, or `sourc
 **2. Install the dependencies**
 
 ```bash
-python -m pip install torch==2.9.0 torch-geometric==2.6.1
-python -m pip install numpy pandas scipy scikit-learn networkx matplotlib seaborn tqdm tenacity psutil pytest "mesa>=1.0,<2.0" msgpack
+python -m pip install -r requirements.txt
 python -m pip install --no-deps git+https://github.com/EdgeSimPy/EdgeSimPy.git@v1.1.0
+python tools/patch_edgesimpy.py
 ```
 
-EdgeSimPy is installed from GitHub because it is not published on PyPI. `--no-deps` avoids its pin to an older NetworkX release. Use these commands rather than `requirements.txt`, which contains entries that pip cannot resolve (`edge-sim-py` and `gym>=0.27.0`).
-
-**3. Patch EdgeSimPy**
-
-EdgeSimPy 1.1.0 needs two small guards to run these workloads. Without them, simulations stop after the first step with an `IndexError` or `KeyError`. Locate the installed package:
-
-```bash
-python -c "import edge_sim_py; print(edge_sim_py.__path__[0])"
-```
-
-In `components/user.py`, inside `User.step()`, add the first two lines below:
-
-```python
-            if str(app.id) not in self.access_patterns or not self.access_patterns[str(app.id)].history:
-                continue
-            last_access = self.access_patterns[str(app.id)].history[-1]
-```
-
-In `components/edge_server.py`, inside `EdgeServer.step()`, add the first two lines below:
-
-```python
-            if not registries_with_layer:
-                continue
-            registry = registries_with_layer[0]["object"]
-```
+EdgeSimPy is installed from GitHub because it is not published on PyPI, and `--no-deps` avoids its pin to an older NetworkX release. The last command adds two small guards to the installed EdgeSimPy package. Without them, simulations stop after the first step. It is safe to run more than once.
 
 Some diagram scripts in `visualizations/generators/` also require the `graphviz` Python package and the Graphviz executable.
 
@@ -166,9 +142,12 @@ python main.py --algorithm FedSemGNN --steps 5 --override-num-nodes 6 --use-gene
 
 | File | Edge servers | Services | Users |
 | --- | ---: | ---: | ---: |
+| [sample_dataset3.json](workloads/sample_dataset3.json) | 6 | 6 | 6 |
 | [dataset.json](workloads/dataset.json) | 600 | 600 | 600 |
 | [scale_1000_nodes.json](workloads/scale_1000_nodes.json) | 1,002 | 1,002 | 1,002 |
 | [scale_1000_nodes_connected.json](workloads/scale_1000_nodes_connected.json) (default) | 1,002 | 1,002 | 1,002 |
+
+To use another dataset, change `simulation_input` in [src/core/config.py](src/core/config.py) and run without `--use-generated-topology`.
 
 Generated topologies are saved next to the input dataset as `*.tmp_topo.json`; the original file is not modified. Some scripts in [tools/](tools/) repair datasets in place, so back up your data before using them.
 
@@ -258,8 +237,6 @@ PYTHONPATH=.:src/core:src/algorithms python -m pytest tests/
 $env:PYTHONPATH = ".;src/core;src/algorithms"; python -m pytest tests/
 ```
 
-Two tests in `tests/test_extreme_scale.py` currently fail: `test_asynchronous_updates` and `test_full_integration`.
-
 ## Citation
 
 If you use this code in your research, please cite:
@@ -289,4 +266,4 @@ If you use this code in your research, please cite:
 
 ## License
 
-The source code is released under the [MIT License](LICENSE).
+The source code is released under the [MIT License](LICENSE). `workloads/sample_dataset3.json` is derived from EdgeSimPy Tutorials and is licensed under GPL-3.0; see the [third-party notices](workloads/THIRD_PARTY_NOTICES.md).
